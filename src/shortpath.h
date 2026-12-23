@@ -15,3 +15,11 @@
  * symlink to path, made by the caller. kind tells the pkgs of one game apart: "app",
  * "patch", or "ac-<label>" for each add-on. */
 int short_pkg_link(const char *dir, const char *tid, const char *kind, const char *path, char *out, size_t n);
+
+/* 1 when a and b are the same path on USB drives with another number (/mnt/usb0/x and
+ * /mnt/usb1/x): the console numbers the drives anew at each boot. */
+int usb_renumbered(const char *a, const char *b);
+
+/* 1 when path is in the folder the console keeps its own installs in on an extended
+ * storage drive (/mnt/ext0/user/...): never PS4Mount's to use. */
+int ext_system_path(const char *path);

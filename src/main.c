@@ -64,7 +64,7 @@
 #include "web.h"
 #include "icon_data.h"
 
-#define VERSION "PS4Mount 0.7.4-fix"
+#define VERSION "PS4Mount 0.7.5-beta"
 #define LOCK_PORT 9032
 #define SCAN_SECONDS 10
 /* A full walk of the drive is slower on drives with many files: the catalog is brought
@@ -76,7 +76,7 @@
  * /user is bfs, which has no symlinks; /system_data is ufs. A delete from the
  * console only ever removes these links, never the pkgs. */
 #define HOLD_DIR "/system_data/ps4mount"
-#define MAX_TITLES 256
+#define MAX_TITLES 1024 /* per console and per drive; more are said in the log */
 #define MAX_DLC 64
 #define BATCH_QUIET 10 /* seconds without writes to the system databases between groups */
 #define MAX_DLC_TIDS 8
@@ -322,6 +322,19 @@ static const char *sys_path(const char *path, char *out, size_t n) {
     return out;
 }
 
+/* STATE_DIR/<TID>.moved: the drive of the game came back with another usb number once. From
+ * then on the system is given its short link (pkg_link), which PS4Mount points at the drive
+ * wherever it is, so the next change of number costs no registration and no restart. */
+static const char *moved_path(const char *tid, char *out, size_t n) {
+    snprintf(out, n, STATE_DIR "/%s.moved", tid);
+    return out;
+}
+
+static int drive_moved(const char *tid, const char *path) {
+    char p[64];
+    return !strncmp(path, "/mnt/usb", 8) && exists(moved_path(tid, p, sizeof(p)));
+}
+
 /* The pkg in the hold folder is a link to this: the pkg's own path when it is short, and
  * otherwise STATE_DIR/l/<TID>-<kind>.pkg, a short link to it (shortpath.h), made or fixed
  * here. The alias /data -> /user/data is not used: a link through it does not mount (the
@@ -329,7 +342,9 @@ static const char *sys_path(const char *path, char *out, size_t n) {
 static const char *pkg_link(const char *tid, const char *kind, const char *path, char *out, size_t n) {
     char link[PATH_MAX];
     struct stat a, b;
-    if (!short_pkg_link(STATE_DIR "/l", tid, kind, path, link, sizeof(link))) {
+    if (drive_moved(tid, path)) {
+        snprintf(link, sizeof(link), STATE_DIR "/l/%s-%s.pkg", tid, kind);
+    } else if (!short_pkg_link(STATE_DIR "/l", tid, kind, path, link, sizeof(link))) {
         /* the path fits: a link left from when the pkg was somewhere with a longer one goes */
         snprintf(link, sizeof(link), STATE_DIR "/l/%s-%s.pkg", tid, kind);
         unlink(link);
@@ -1161,7 +1176,7 @@ static int dlc_installed(const dlc_src_t *a) { return dlc_installed_ids(a->pkg.t
 /* Add-ons the system's installer would not take in this run: the game goes on without
  * them (and is not registered again for them on every scan); the next PS4Mount tries
  * again, after the restart a new game needs anyway. */
-#define MAX_DLC_FAILED 64
+#define MAX_DLC_FAILED 512
 static char g_dlc_failed[MAX_DLC_FAILED][40];
 static int g_ndlc_failed;
 
@@ -1175,7 +1190,7 @@ static int dlc_failed(const char *content_id) {
 /* Add-ons the installer would not take in an earlier load, with the size and digest of the
  * pkg they were: they are not tried again until that pkg changes, so a backup the system
  * refuses is not installed again at every load. Delete the file to try them all again. */
-#define MAX_DLC_REFUSED 256
+#define MAX_DLC_REFUSED 1024
 #define DLC_REFUSED_LIST STATE_DIR "/dlcfail.txt"
 typedef struct {
     char content_id[40];
@@ -1217,6 +1232,14 @@ static int dlc_refused(const dlc_src_t *a) {
     for (int i = 0; i < g_ndlc_refused; i++)
         if (!strcmp(g_dlc_refused[i].content_id, a->pkg.content_id) && g_dlc_refused[i].size == a->pkg.pkg_size &&
             !strcmp(g_dlc_refused[i].digest, dig))
+            return 1;
+    return 0;
+}
+
+static int dlc_refused_id(const char *content_id) {
+    dlc_refused_load();
+    for (int i = 0; i < g_ndlc_refused; i++)
+        if (!strcmp(g_dlc_refused[i].content_id, content_id))
             return 1;
     return 0;
 }
@@ -1286,7 +1309,9 @@ static int dlc_ready(const title_info_t *t) {
     char p[PATH_MAX];
     for (int i = 0; i < t->ndlc; i++) {
         const title_dlc_t *d = &t->dlc[i];
-        if (d->install && (dlc_failed(d->content_id) || dlc_pending(d->content_id)))
+        /* one the installer refused in an earlier load does not make the game new again (a
+         * changed pkg changes the game's marker, and is tried then) */
+        if (d->install && (dlc_failed(d->content_id) || dlc_pending(d->content_id) || dlc_refused_id(d->content_id)))
             continue;
         snprintf(p, sizeof(p), HOLD_DIR "/addcont/%s/%s/ac.pkg", d->title_id, d->content_id + 20);
         if (d->install ? !dlc_installed_ids(d->title_id, d->content_id) : !exists(p))
@@ -1809,6 +1834,22 @@ static int title_running(const char *tid) {
     return 0;
 }
 
+/* Brings "running" up to date with the sandboxes there are: the end of a game is not
+ * always in the klog (and it may be left to another payload), and a drive that is not
+ * scanned (a share looked at by hand only) kept its games running for good. */
+static void sync_running(void) {
+    for (int i = 0; i < MAX_TITLES; i++) {
+        managed_t *m = &g_managed[i];
+        if (!m->used)
+            continue;
+        int running = title_running(m->tid);
+        if (running && !m->running)
+            m->running = 1; /* open before this daemon started (restart or crash) */
+        else if (!running && m->running && time(NULL) - m->running_since > 60)
+            m->running = 0; /* closed without a klog end event */
+    }
+}
+
 static void unmount_all_layers(const char *target, int force);
 
 /* Set while /user/app shows only the games being registered (see mask_user_app): the
@@ -1969,9 +2010,15 @@ static int removed(const char *tid) {
     return exists(p);
 }
 
-/* Real installs keep app.pkg on the internal drive; never touch those. */
+/* Real installs keep app.pkg on the internal drive or on the extended storage; never
+ * touch those. */
 static int installed_internally(const char *tid) {
     char p[64];
+    for (int i = 0; i < 2; i++) {
+        snprintf(p, sizeof(p), "/mnt/ext%d/user/app/%s/app.pkg", i, tid);
+        if (exists(p))
+            return 1;
+    }
     snprintf(p, sizeof(p), "/user/app/%s", tid);
     if (mounted_from(p, NULL, 0))
         return 0;
@@ -2014,6 +2061,32 @@ static int served_elsewhere(const title_info_t *t) {
     return exists(pkg);
 }
 
+/* The game is where its marker says but for the usb number of its drive: the marker is
+ * brought up to date (nothing in the pkgs changed) and its links follow the drive. */
+static void follow_drive(const title_info_t *t) {
+    char p[64], buf[PATH_MAX + 256] = {0}, link[PATH_MAX];
+    snprintf(p, sizeof(p), STATE_DIR "/%s.src", t->title_id);
+    int fd = open(p, O_RDONLY);
+    if (fd < 0)
+        return;
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    char *rest = n > 0 ? strchr(buf, '\n') : NULL;
+    const char *want = strchr(t->marker, '\n');
+    if (rest) {
+        *rest = 0;
+        if (want && usb_renumbered(buf, t->dir) && !strcmp(rest + 1, want + 1)) {
+            char mark[64];
+            printf("[scan] %s: its drive is %.4s now, it was %.4s\n", t->title_id, t->dir + 5, buf + 5);
+            if (write_file(moved_path(t->title_id, mark, sizeof(mark)), "", 0, 0666) ||
+                write_file(p, t->marker, strlen(t->marker), 0666))
+                printf("[scan] %s: could not note it: %s\n", t->title_id, strerror(errno));
+        }
+    }
+    if (t->has_patch && drive_moved(t->title_id, t->patch_path))
+        pkg_link(t->title_id, "patch", t->patch_path, link, sizeof(link)); /* the game's is looked at below */
+}
+
 static int title_state(const title_info_t *t) {
     const char *tid = t->title_id;
     if (installed_internally(tid) || removed(tid))
@@ -2023,6 +2096,7 @@ static int title_state(const title_info_t *t) {
             printf("[scan] %s: %s is already served from another drive, this copy is not used\n", t->dir, tid);
         return -1;
     }
+    follow_drive(t);
     char app_url[PATH_MAX + 8];
     pkg_url(tid, "app", t->app_path, app_url, sizeof(app_url));
     /* folders set up by 0.3.1 and older lack the internal folder: registered again */
@@ -2181,9 +2255,10 @@ static time_t db_mtime(void) {
     return t;
 }
 
-/* Waits until the system databases were not written for quiet seconds (max limit). */
-static void wait_db_quiet(int quiet, int limit) {
-    time_t start = time(NULL), last = db_mtime(), changed = time(NULL);
+/* Waits until the system databases were not written for quiet seconds (max limit), counted
+ * from now or, with since_write, from their last write (the time spent since then counts). */
+static void wait_db_quiet(int quiet, int limit, int since_write) {
+    time_t start = time(NULL), last = db_mtime(), changed = since_write && last && last < start ? last : start;
     int said = 0;
     while (time(NULL) - changed < quiet && time(NULL) - start < limit) {
         if (!said)
@@ -2275,7 +2350,7 @@ static int mask_user_app(char (*tids)[10], int n) {
         unmask_leftover();
     stage_clear();
     mkdirs(STAGE_DIR, 0777);
-    char new_tids[MAX_TITLES][10];
+    static char new_tids[MAX_TITLES][10];
     int nn = 0;
     for (int i = 0; i < n && nn < MAX_TITLES; i++)
         if (!db_is_registered(tids[i])) {
@@ -2611,7 +2686,7 @@ static int adopt_dir_pass(const char *root, const char *dir, int pass) {
                       "%s está hecho para el firmware %s (esta consola tiene %s): solo funciona con un backport"),
                    e->d_name, need, have);
         }
-        int is_app = cat && pkg_cat_is_game(cat->sval), is_patch = cat && !strcmp(cat->sval, "gp");
+        int is_app = cat && !strcmp(cat->sval, "gd"), is_patch = cat && !strcmp(cat->sval, "gp");
         int is_dlc = cat && !strcmp(cat->sval, "ac");
         if (is_dlc || pass == 1) {
             /* add-ons go in the second pass: their game may be in this folder too */
@@ -2715,7 +2790,7 @@ static void add_subdirs(const char *dir, char (*dirs)[PATH_MAX], int *n) {
         char p[PATH_MAX];
         struct stat st;
         snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
-        if (!skip_subdir(e->d_name) && !lstat(p, &st) && S_ISDIR(st.st_mode))
+        if (!skip_subdir(e->d_name) && !ext_system_path(p) && !lstat(p, &st) && S_ISDIR(st.st_mode))
             snprintf(dirs[(*n)++], PATH_MAX, "%s", p);
     }
     if (d)
@@ -2954,7 +3029,7 @@ static int nas_dir_skip(const char *path) {
 static int root_dir_skip(const char *path, const char *rel) {
     if (is_nas(g_walk_root))
         return 0; /* the share is the root itself */
-    if (nas_dir_skip(path))
+    if (nas_dir_skip(path) || ext_system_path(path))
         return 1;
     return is_internal(g_walk_root) && internal_dir_skip(path, rel);
 }
@@ -3043,6 +3118,8 @@ static void scan_root(const char *root, int fresh, int reconnected) {
     static char tids[MAX_TITLES][10];
     int count = 0, pending = 0;
     int nt = titles_on_root(root, tids, MAX_TITLES);
+    if (nt == MAX_TITLES && first_time("too many games"))
+        printf("[scan] %s: only the first %d games are used\n", root, MAX_TITLES);
     for (int k = 0; k < nt && count < MAX_TITLES; k++) {
         if (g_stop)
             break; /* the panel asked to stop */
@@ -3096,13 +3173,6 @@ static void scan_root(const char *root, int fresh, int reconnected) {
             if (readd_queue(t->tid, why))
                 printf("[reg] %s: %s\n", t->tid, why);
         }
-        managed_t *m = managed_by(t->tid, NULL);
-        int running = title_running(t->tid);
-        if (m && running && !m->running) {
-            m->running = 1; /* open before this daemon started (restart or crash) */
-        } else if (m && !running && m->running && time(NULL) - m->running_since > 60) {
-            m->running = 0; /* closed without a klog end event */
-        }
         if (mount_info(info))
             notify(TR("Failed to mount %s (%s)", "No se pudo montar %s (%s)"), info->name, t->tid);
     }
@@ -3137,7 +3207,7 @@ static void scan_root(const char *root, int fresh, int reconnected) {
         if (!n)
             break;
         if (group++)
-            wait_db_quiet(BATCH_QUIET, 120);
+            wait_db_quiet(BATCH_QUIET, 120, 1);
         if (grouped) {
             buf_t names = {0};
             for (int k = 0; k < n; k++)
@@ -3178,7 +3248,7 @@ static void scan_root(const char *root, int fresh, int reconnected) {
         printf("[reg] group %d/%d: %d of %d ready, registering\n", group, groups, np, n);
         install_all(ids, np);
         /* own rows only after ShellCore stopped writing to its databases */
-        wait_db_quiet(3, 30);
+        wait_db_quiet(3, 30, 0);
         for (int k = 0; k < n; k++) {
             title_t *t = &titles[members[k]];
             title_src_t src;
@@ -3576,6 +3646,7 @@ static void disagree_seen(const char *tid) {
  * also has to survive taking the game out and adding it again). */
 static void clean_holds(const char *tid, char (*dtids)[10], int ndtids) {
     char hold[PATH_MAX], link[PATH_MAX];
+    unlink(moved_path(tid, link, sizeof(link)));
     snprintf(link, sizeof(link), STATE_DIR "/l/%s-app.pkg", tid);
     unlink(link);
     snprintf(link, sizeof(link), STATE_DIR "/l/%s-patch.pkg", tid);
@@ -3855,9 +3926,7 @@ static int find_root(const char *tid, char *root, size_t n) {
     return -1;
 }
 
-void app_games_json(buf_t *out) {
-    if (g_setup)
-        g_setup_seen = time(NULL); /* someone is at the panel: the defaults wait */
+static void games_json(buf_t *out) {
     buf_printf(out, "{\"lang\":\"%s\",\"setup\":%s,\"version\":", lang_tag(g_lang), g_setup ? "true" : "false");
     json_str(out, VERSION);
     buf_printf(out, ",\"games\":[");
@@ -3956,6 +4025,41 @@ void app_games_json(buf_t *out) {
     if (sd)
         closedir(sd);
     buf_printf(out, "]}");
+}
+
+/* The list costs a look at the files of every game: seconds with hundreds of them on a
+ * share, in the thread that also adds games. A list that was slow to make is given again
+ * for a while (LIST_DUTY times what it cost, LIST_KEEP_MS at most), unless the panel did
+ * something; while /user/app is masked the games look unmounted, so the last one is given. */
+#define LIST_DUTY 10
+#define LIST_FAST_MS 100
+#define LIST_KEEP_MS 15000
+static buf_t g_list;
+static long long g_list_until;
+static int g_list_stale = 1;
+
+static long long mono_ms(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+void app_changed(void) { g_list_stale = 1; }
+
+void app_games_json(buf_t *out) {
+    if (g_setup)
+        g_setup_seen = time(NULL); /* someone is at the panel: the defaults wait */
+    long long t0 = mono_ms();
+    if (!g_list.len || (!g_masked && (g_list_stale || t0 >= g_list_until))) {
+        buf_free(&g_list);
+        g_list_stale = 0;
+        games_json(&g_list);
+        long long now = mono_ms(), cost = now - t0, keep = cost < LIST_FAST_MS ? 0 : cost * LIST_DUTY;
+        g_list_until = now + (keep > LIST_KEEP_MS ? LIST_KEEP_MS : keep);
+        if (g_masked)
+            g_list_stale = 1; /* made with the games hidden: not kept */
+    }
+    buf_put(out, g_list.data, g_list.len);
 }
 
 static int app_art(const char *tid, const char *name, uint32_t id, buf_t *out);
@@ -4124,7 +4228,7 @@ static void readd_title(const char *tid) {
         g_readd_patch[0] = 0;
     }
     if (!rc)
-        wait_db_quiet(3, 30);
+        wait_db_quiet(3, 30, 0);
     app_add(tid, msg, sizeof(msg));
 }
 
@@ -4466,7 +4570,7 @@ static void run_restore(char (*only)[10], int nonly, int remember) {
                n, size);
     for (int i = 0; i < n; i += size) {
         if (i)
-            wait_db_quiet(BATCH_QUIET, 120);
+            wait_db_quiet(BATCH_QUIET, 120, 0);
         int end = i + size < n ? i + size : n;
         for (int k = i; k < end; k++) {
             if (restore_unregister(items[k].root, items[k].tid)) {
@@ -4474,7 +4578,7 @@ static void run_restore(char (*only)[10], int nonly, int remember) {
                 continue;
             }
             /* one removal at a time: the next waits until the system databases are idle */
-            wait_db_quiet(3, 30);
+            wait_db_quiet(3, 30, 0);
             restore_files(items[k].root, items[k].tid, items[k].name, &moved, &failed, remember);
             done++;
         }
@@ -4539,7 +4643,7 @@ static void migrate_organized(void) {
     char opened[8][10];
     if (open_games(ids, opened, 8))
         return;
-    char tids[MAX_TITLES][10];
+    static char tids[MAX_TITLES][10];
     int n = 0;
     for (int i = 0; i < NROOTS && n < MAX_TITLES; i++) {
         if (g_migrated[i])
@@ -6128,7 +6232,9 @@ static void pump_events(int ms) {
             FD_SET(g_klog, &fs);
             maxfd = g_klog;
         }
-        if (g_web >= 0 && !g_masked) { /* panel requests wait until all games show again */
+        if (!g_masked)
+            web_release(); /* what was asked of the panel meanwhile */
+        if (g_web >= 0 && (!g_masked || web_can_hold())) {
             FD_SET(g_web, &fs);
             if (g_web > maxfd)
                 maxfd = g_web;
@@ -6145,7 +6251,7 @@ static void pump_events(int ms) {
         if (ready <= 0)
             continue;
         if (g_web >= 0 && FD_ISSET(g_web, &fs))
-            web_serve(g_web);
+            web_serve(g_web, g_masked); /* masked: it shows, but what it is asked to do waits */
         if (g_klog < 0 || !FD_ISSET(g_klog, &fs))
             continue;
         ssize_t n = read(g_klog, buf, sizeof(buf));
@@ -6341,6 +6447,7 @@ int main(void) {
                 notify(TR("Firmware %s is not supported yet: no games are added",
                           "El firmware %s aún no es compatible: no se añaden juegos"),
                        g_fw_text);
+            sync_running();
             g_manual_scan = 0;
             g_next_scan = time(NULL) + SCAN_SECONDS;
             install_cleanup();

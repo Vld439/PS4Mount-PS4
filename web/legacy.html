@@ -179,7 +179,8 @@ function render() {
 function poll(ms, fn, when) {
   setTimeout(function tick() {
     if ((typeof document.hidden !== 'undefined' && document.hidden) || (when && !when())) { setTimeout(tick, ms); return; }
-    fn(function () { setTimeout(tick, ms); });
+    var t0 = new Date().getTime(); /* a slow answer (busy console, big library): asked less often */
+    fn(function () { setTimeout(tick, Math.max(ms, Math.min(60000, 4 * (new Date().getTime() - t0)))); });
   }, ms);
 }
 function load(done) {

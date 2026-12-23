@@ -306,10 +306,35 @@ static void links_action(int fd, const char *req, const char *path, const char *
     json_msg(fd, !rc, msg);
 }
 
-void web_serve(int listen_fd) {
-    int fd = accept(listen_fd, NULL, NULL);
-    if (fd >= 0)
+/* Requests that change something, taken while games are being registered: they wait here,
+ * unread, until web_release. */
+#define MAX_HELD 8
+static int g_held[MAX_HELD], g_nheld;
+
+int web_can_hold(void) { return g_nheld < MAX_HELD; }
+
+void web_release(void) {
+    while (g_nheld) {
+        int fd = g_held[0];
+        memmove(g_held, g_held + 1, sizeof(g_held[0]) * (size_t)--g_nheld);
         web_handle(fd);
+    }
+}
+
+void web_serve(int listen_fd, int read_only) {
+    int fd = accept(listen_fd, NULL, NULL);
+    if (fd < 0)
+        return;
+    if (read_only) {
+        char m[4];
+        struct timeval tv = {1, 0};
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        if (recv(fd, m, sizeof(m), MSG_PEEK | MSG_WAITALL) != (ssize_t)sizeof(m) || memcmp(m, "GET ", 4)) {
+            g_held[g_nheld++] = fd; /* the caller asked web_can_hold */
+            return;
+        }
+    }
+    web_handle(fd);
 }
 
 void web_handle(int fd) {
@@ -349,6 +374,8 @@ void web_handle(int fd) {
     char method[8] = "", path[1024] = "", tid[10], msg[256];
     sscanf(req, "%7s %1023s", method, path);
     int post = !strcmp(method, "POST");
+    if (post)
+        app_changed();
 
     if (!strcmp(path, "/") || !strcmp(path, "/index.html") || !strncmp(path, "/?", 2)) { /* /?app=1: the panel app */
         reply(fd, "200 OK", "text/html; charset=utf-8", index_html, sizeof(index_html));

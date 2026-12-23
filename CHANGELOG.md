@@ -2,6 +2,36 @@
 
 PS4Mount PS4 is a PS4-only port of [PS4Mount](https://github.com/gasb07/ps4mount) by gasb07 (PS5); its versions start again at 0.1.0. The history of the original is in its project and in this repository's git history.
 
+## 0.7.5-beta
+
+The issues reported since 0.7.4-fix. Not tried on a console yet, except where it says so.
+
+- **Firmwares 14.02 and 14.04**: built with the PS4 Payload SDK that knows them; before, the payload ended without a word (#7, #9, #10). The NAS stays off on them: there is no verified FUSE patch.
+- **NAS on 14.00**, tested on a 14.00 console by its author (thejswaggart, #8).
+- **Games installed the console's way on an extended storage drive are left alone** (#6): `/mnt/ext0/user` is never searched, and a game installed there is not added from another drive either. A game an earlier version took over has to be installed again over itself (game, then update; do not delete it first).
+- **Two USB drives that swap numbers at boot** no longer mean adding every game again each time (#5): the first swap still asks for one restart, and from then on PS4Mount follows the drive.
+- **A game with an add-on the installer refuses is no longer "new" at every load.**
+- **1024 games per drive** instead of 256 (#2).
+- **The panel answers while games are added**, and a big library is asked for less often (#2). What is pressed meanwhile is done when the group ends.
+- **Games no longer stay "running" after they are closed** (#2).
+- Less waiting between groups of games: the pause counts from the system's last write.
+- A NAS is used where it is also with Organize on, and the console's log can be left to another payload (Settings).
+
+**Español**
+
+Los problemas avisados desde la 0.7.4-fix. Sin probar todavía en consola, salvo donde se dice.
+
+- **Firmwares 14.02 y 14.04**: compilado con el SDK que los conoce; antes el payload terminaba sin decir nada (#7, #9, #10). La NAS sigue desactivada en ellos: no hay un parche de FUSE comprobado.
+- **NAS en 14.00**, probada en una consola 14.00 por su autor (thejswaggart, #8).
+- **Los juegos instalados de forma normal en un disco de almacenamiento extendido no se tocan** (#6): nunca se busca en `/mnt/ext0/user`, y un juego instalado ahí tampoco se añade desde otra unidad. Un juego del que se adueñó una versión anterior hay que instalarlo otra vez encima (juego y luego actualización; sin borrarlo antes).
+- **Dos discos USB que cambian de número al arrancar** ya no obligan a añadir todos los juegos cada vez (#5): el primer cambio aún pide un reinicio y desde entonces PS4Mount sigue al disco.
+- **Un juego con un DLC que el instalador rechaza ya no sale como "nuevo" en cada carga.**
+- **1024 juegos por unidad** en vez de 256 (#2).
+- **El panel contesta mientras se añaden juegos**, y con una biblioteca grande pregunta menos (#2). Lo que se pulse mientras tanto se hace al terminar el grupo.
+- **Los juegos ya no se quedan "en marcha" después de cerrarlos** (#2).
+- Menos espera entre grupos de juegos: la pausa cuenta desde la última escritura del sistema.
+- La NAS se usa donde está también con Organizar activado, y el log de la consola se puede dejar a otro payload (Ajustes).
+
 ## 0.7.4-fix
 
 Fixes on top of 0.7.4-beta.

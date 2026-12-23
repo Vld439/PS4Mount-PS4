@@ -130,6 +130,14 @@ int main(void) {
     title_cache_forget();
     CHECK(title_cache_find("/mnt/usb0", "CUSA00001", a) == NULL);
 
+    /* a library of hundreds of games fits: none pushes another out */
+    char many[10];
+    for (int i = 0; i < 1500; i++) {
+        snprintf(many, sizeof(many), "CUSA%05d", i);
+        CHECK(title_cache_add("nas", many, 7) != NULL);
+    }
+    CHECK(title_cache_find("nas", "CUSA00000", 7) != NULL && title_cache_find("nas", "CUSA01499", 7) != NULL);
+
     unlink(path);
     unlink("build/test/titles-bad.txt");
     unlink("build/test/titles-bad2.txt");

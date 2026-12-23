@@ -13,8 +13,8 @@ permissions:
 env:
   # PS4 Payload SDK commit used for the build (https://github.com/ps4-payload-dev/sdk). The
   # v0.9 release stops before main on 13.52 (its crt knows firmwares up to 13.50): the
-  # SDK is built from a commit with the 13.52 and 14.00 offsets.
-  SDK_COMMIT: 573b4a0d0d5fa8695cfeee5f5e2f0447c550035d
+  # SDK is built from a commit with the offsets of 13.52 to 14.04.
+  SDK_COMMIT: ec404898c2829712d9b774cbf5ee6ad5c388a949
   # The panel app's pkg (panel-app/build.sh): the OpenOrbis toolchain, and the OpenSSL 1.1
   # its PkgTool.Core needs (Ubuntu 24.04 has only 3).
   OO_URL: https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz

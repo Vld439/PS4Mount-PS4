@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -81,6 +82,22 @@ static const char *post(const char *path, const char *body) {
     static char req[16384];
     snprintf(req, sizeof(req), "POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: %zu\r\n\r\n%s", path, strlen(body), body);
     return ask(req);
+}
+
+/* A request to a listening panel, served with web_serve; the client's socket. */
+static int visit(int ls, const struct sockaddr_in *a, const char *req, int read_only) {
+    int c = socket(AF_INET, SOCK_STREAM, 0);
+    struct timeval tv = {0, 200000};
+    setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    if (connect(c, (const struct sockaddr *)a, sizeof(*a)) || write(c, req, strlen(req)) < 0)
+        perror("visit");
+    web_serve(ls, read_only);
+    return c;
+}
+
+static int answered(int c) {
+    char b[16] = "";
+    return read(c, b, 12) == 12 && !strncmp(b, "HTTP/1.1 200", 12);
 }
 
 int main(void) {
@@ -301,6 +318,32 @@ int main(void) {
     before = g_stub_calls;
     ask2(nul, sizeof(nul) - 1, NULL);
     CHECK(g_stub_calls == before);
+
+    printf("while games are registered\n");
+    int ls = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in la = {0};
+    socklen_t ll = sizeof(la);
+    la.sin_family = AF_INET;
+    la.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    CHECK(!bind(ls, (struct sockaddr *)&la, sizeof(la)) && !listen(ls, 16) && !getsockname(ls, (struct sockaddr *)&la, &ll));
+    int c = visit(ls, &la, "GET /api/games HTTP/1.1\r\n\r\n", 1);
+    CHECK(answered(c)); /* the panel shows */
+    close(c);
+    before = g_stub_calls;
+    int changed = g_stub_changed, held[8];
+    for (int i = 0; i < 8; i++) {
+        CHECK(web_can_hold());
+        held[i] = visit(ls, &la, "POST /api/mount?title_id=CUSA00001 HTTP/1.1\r\nContent-Length: 0\r\n\r\n", 1);
+    }
+    CHECK(g_stub_calls == before && !answered(held[0])); /* what changes something waits */
+    CHECK(!web_can_hold());
+    web_release();
+    CHECK(g_stub_calls == before + 8 && g_stub_changed == changed + 8 && web_can_hold());
+    for (int i = 0; i < 8; i++) {
+        CHECK(answered(held[i]));
+        close(held[i]);
+    }
+    close(ls);
 
     printf("answers are valid JSON strings\n");
     r = post("/api/rescan", "");

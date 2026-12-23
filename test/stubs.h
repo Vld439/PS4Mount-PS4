@@ -4,4 +4,4 @@
 #pragma once
 
 extern char g_stub_call[64], g_stub_arg[4096];
-extern int g_stub_calls;
+extern int g_stub_calls, g_stub_changed;

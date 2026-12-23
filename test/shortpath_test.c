@@ -64,6 +64,23 @@ int main(void) {
     char tiny[8];
     CHECK(short_pkg_link("/data/ps4mount/l", "CUSA03173", "app", path, tiny, sizeof(tiny)) == 0);
 
+    /* the same path on a drive with another usb number, and nothing else */
+    CHECK(usb_renumbered("/mnt/usb0/ps4/CUSA08809", "/mnt/usb1/ps4/CUSA08809"));
+    CHECK(!usb_renumbered("/mnt/usb0/ps4/CUSA08809", "/mnt/usb0/ps4/CUSA08809"));
+    CHECK(!usb_renumbered("/mnt/usb0/ps4/CUSA08809", "/mnt/usb1/ps4/CUSA11994"));
+    CHECK(!usb_renumbered("/mnt/usb0/a.pkg", "/mnt/ext0/a.pkg"));
+    CHECK(!usb_renumbered("/data/ps4mount/nas/a.pkg", "/mnt/usb0/a.pkg"));
+    CHECK(!usb_renumbered("/mnt/usb", "/mnt/usb1"));
+
+    /* the console's own installs on an extended storage drive are not PS4Mount's */
+    CHECK(ext_system_path("/mnt/ext0/user"));
+    CHECK(ext_system_path("/mnt/ext0/user/app/CUSA51101/app.pkg"));
+    CHECK(ext_system_path("/mnt/ext1/user/patch"));
+    CHECK(!ext_system_path("/mnt/ext0/users/game.pkg"));
+    CHECK(!ext_system_path("/mnt/ext0/PS4Mount/user/game.pkg"));
+    CHECK(!ext_system_path("/mnt/ext0"));
+    CHECK(!ext_system_path("/mnt/usb0/user/app/CUSA51101/app.pkg"));
+
     printf("%s: %d check(s), %d failed\n", fails ? "FAIL" : "short path", checks, fails);
     return fails ? 1 : 0;
 }

@@ -9,6 +9,8 @@
 
 /* Implemented by main.c for the web panel. */
 void app_games_json(buf_t *out);
+/* The panel asked for something: the list is made anew the next time. */
+void app_changed(void);
 int app_add(const char *tid, char *msg, size_t cap);
 int app_remove(const char *tid, char *msg, size_t cap);
 void app_rescan(void);
@@ -47,6 +49,10 @@ void app_uploads_json(buf_t *out);
 
 int web_listen(void);
 /* Serves one connection on the listening socket. */
-void web_serve(int listen_fd);
+/* read_only: only what is looked at is answered now; the rest waits for web_release (at
+ * most as long as web_can_hold says there is room). */
+void web_serve(int listen_fd, int read_only);
+int web_can_hold(void);
+void web_release(void);
 /* Answers the request on a connected socket and closes it. */
 void web_handle(int fd);

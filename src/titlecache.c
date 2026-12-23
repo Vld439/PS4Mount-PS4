@@ -11,7 +11,7 @@
 
 /* One entry per game of a drive (a library of 500 games fits): the array comes from
  * mapped pages when the first game is cached, never from the host's few MB of heap. */
-#define MAX_ENTRIES 512
+#define MAX_ENTRIES 2048
 #define MAX_ROOT 128
 #define VERSION "#titles 1"
 #define LINE_MAX_LEN 16384
@@ -61,8 +61,6 @@ const title_info_t *title_cache_find(const char *root, const char *tid, uint64_t
 title_info_t *title_cache_add(const char *root, const char *tid, uint64_t fp) {
     if (!g_entries && !(g_entries = mem_alloc(MAX_ENTRIES * sizeof(*g_entries))))
         return NULL;
-    if (!g_n)
-        g_n = MAX_ENTRIES;
     entry_t *e = NULL;
     for (int i = 0; i < g_n && !e; i++)
         if (same_game(&g_entries[i], root, tid))
@@ -70,6 +68,8 @@ title_info_t *title_cache_add(const char *root, const char *tid, uint64_t fp) {
     for (int i = 0; i < g_n && !e; i++)
         if (!g_entries[i].used)
             e = &g_entries[i];
+    if (!e && g_n < MAX_ENTRIES)
+        e = &g_entries[g_n++]; /* only the entries in use are looked at (and take memory) */
     if (!e) { /* full: the one looked at longest ago goes */
         e = &g_entries[0];
         for (int i = 1; i < g_n; i++)

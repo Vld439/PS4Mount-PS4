@@ -537,6 +537,16 @@ function tKeys(file) {
     await new Promise((r) => setTimeout(r, 20)); /* its reschedules go through the stub */
     w.setTimeout = later;
     ok(asked === 0 && ticks >= 3, 'a page in a background tab asks nothing');
+    Object.defineProperty(d, 'hidden', { configurable: true, get: () => false });
+    const waits = [];
+    let clock = 0;
+    const now = w.Date.now;
+    w.Date.now = () => clock;
+    w.setTimeout = (fn, ms) => { waits.push(ms); if (waits.length === 1) fn(); return 0; };
+    w.poll(5000, () => { clock += 3000; return Promise.resolve(); }); /* an answer that took 3 s */
+    await new Promise((r) => setTimeout(r, 20));
+    w.setTimeout = later; w.Date.now = now;
+    ok(waits[1] === 12000, 'a console that answers slowly is asked less often');
   }
 
   // --- legacy page

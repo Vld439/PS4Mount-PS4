@@ -410,7 +410,8 @@ $('summary').addEventListener('click', function (e) {
 function poll(ms, fn, when) {
   setTimeout(function step() {
     if (document.hidden || (when && !when())) { setTimeout(step, ms); return; }
-    Promise.resolve().then(fn).then(function () { setTimeout(step, ms); }, function () { setTimeout(step, ms); });
+    var t0 = Date.now(), again = function () { setTimeout(step, Math.max(ms, Math.min(60000, 4 * (Date.now() - t0)))); };
+    Promise.resolve().then(fn).then(again, again); /* a slow answer (busy console, big library): asked less often */
   }, ms);
 }
 var loadBusy = false, loadAgain = false;
